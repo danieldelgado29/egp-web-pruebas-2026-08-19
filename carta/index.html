@@ -1,0 +1,18 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#111611"><title>EGP Carta</title><link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="192.png">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#111611;color:#faf7ec;font:16px system-ui}main{max-width:490px;margin:auto;padding:calc(28px + env(safe-area-inset-top)) 20px 48px}header{display:flex;align-items:center;justify-content:space-between;color:#ddc692;letter-spacing:3px;font-weight:700}h1{font:38px Georgia;margin:32px 0 16px}p{line-height:1.55;color:#c8cec6}input,button,select{font:inherit;width:100%;border-radius:13px;padding:16px;margin:9px 0;background:#202821;color:inherit;border:1px solid #485149}button{background:#f1d398;color:#191c17;font-weight:650;cursor:pointer}button:disabled{opacity:.42}header button,#exit{background:transparent;width:auto;padding:10px 14px;color:#ede6db;font-size:14px}section{background:#20342c;border-radius:20px;padding:21px;margin:24px 0}small{font-size:12px;letter-spacing:1.6px;color:#b7d4bc}h2{margin:8px 0;font-size:24px}#status{font-size:15px}#count{margin:4px 0 14px}select{max-width:100%}label{color:#eee4cf}#exit{border:none;padding-left:0}#status[data-error="true"]{color:#ffb19e}
+a{color:#f1d398}#status{min-height:3em}#size{color:#c8cec6}iframe{position:absolute;top:0;left:0;border:0;width:1px;height:1px;opacity:0;pointer-events:none}details{margin:12px 0}summary{cursor:pointer}ol{padding-left:28px;font-size:15px}li{margin-bottom:6px}button:focus-visible,select:focus-visible{outline:3px solid white}#exit{display:block}[hidden]{display:none!important}
+</style>
+<main><header>EGP · CARTA<button id="refresh" hidden>Verificar</button></header>
+<h1>Repertorio público</h1>
+<form id="login"><p id="tip">Usa tu clave de EGP Carta.</p><label>Contraseña<input type="password" autocomplete="current-password" id="pass" required></label>
+<label id="again" hidden>Repite la contraseña<input type="password" autocomplete="new-password" id="repeat"></label>
+<button id="enter">Entrar</button></form>
+<div id="picker" hidden>
+<section><small id="caption">PÁGINA PÚBLICA</small><h2 id="active">Comprobando…</h2><div id="size"></div></section>
+<label>Repertorio para los clientes<select id="list"></select></label>
+<p id="count"></p><details id="preview" hidden><summary>Ver canciones de esta lista</summary><ol id="songs"></ol></details>
+<button id="apply" disabled>Publicar lista</button></div>
+<p role="status" id="status"></p><a href="../musica/#carta2" rel="noopener" target="_blank">Abrir la página de clientes ↗</a>
+<button id="exit" hidden>Cerrar sesión</button></main>
+<script type="module" src="./app.js?v=2"></script></html>

@@ -76,7 +76,7 @@
     });
   </script>
 
-  <script type="module" src="script.js?v=repertorios-full-sync-20260909-r11"></script>
+  <script type="module" src="script.js?v=egp-carta-online-2"></script>
 
   <!-- EGP-CARTA2-ARRANQUE-TEMPRANO -->
   <script>
@@ -1050,6 +1050,7 @@ window.egpAplicarFotoCache=function(pictureId,base){
 (function(){
 
   async function cargarFotosCarta(){
+    if(window.parent!==window && new URLSearchParams(location.search).has("verCarta"))return;
 
     /*
      * WEB PUBLICA:

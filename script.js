@@ -11,6 +11,8 @@ if ("scrollRestoration" in history) {
 
 const EGP_AUDIT_LOCAL = new URL(location.href).searchParams.get("audit_local") === "1";
 
+const consultaCarta = window.parent!==window && new URLSearchParams(location.search).get('verCarta');
+let lecturaCarta=0;
 let initializeApp;
 let arrayRemove;
 let arrayUnion;
@@ -697,7 +699,7 @@ async function guardarCancionDesdePanel() {
     guardarLetrasLocales();
   }
 
-  aplicarModo();
+  aplicarModo(estado.modo,false);
   renderizarListaMaestra();
   renderizar();
   mostrarSelectorAdmin();
@@ -852,7 +854,7 @@ async function cargarDatos() {
   }
 
   estado.todas = depurarCanciones(await respuestaCanciones.json());
-  const cancionesLocales = JSON.parse(localStorage.getItem("egmCancionesLocales") || "[]");
+  const cancionesLocales = consultaCarta ? [] : JSON.parse(localStorage.getItem("egmCancionesLocales") || "[]");
   cancionesLocales.forEach((local) => {
     estado.todas.push(local);
   });
@@ -876,9 +878,7 @@ async function cargarDatos() {
     estado.modoForzado = true;
     estado.vistaClientes = true;
   } else {
-    estado.modo = modoValido(parametroLista)
-      ? parametroLista
-      : (configuracion.modoPredeterminado || "principal-diario");
+    estado.modo = "principal-diario";
     estado.modoForzado = false;
     estado.vistaClientes = false;
   }
@@ -911,6 +911,7 @@ async function iniciarFirebase(firebaseConfig) {
     estado.egpFirebaseInicializado = true;
 
     const crearFirmaEstadoRemoto = (datos = {}) => JSON.stringify({
+      carta: datos.egpCartaV2 || null,
       lista_activa: datos.lista_activa || datos.listaActiva || "",
       repertorio_activo_ids: Array.isArray(datos.repertorio_activo_ids)
         ? datos.repertorio_activo_ids
@@ -930,9 +931,26 @@ async function iniciarFirebase(firebaseConfig) {
     });
 
     const procesarEstadoRemoto = async (snapshot) => {
-      const datos = snapshot.exists() ? snapshot.data() : {};
+      const turno=++lecturaCarta;
+      let datos = snapshot.exists() ? snapshot.data() : {};
+      if(consultaCarta && (!snapshot.exists() || snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites))return;
+      let elegida=null;
+      if(datos.egpCartaV2 && !estado.modoForzado){
+        try{
+          const {comprobar}=await import('./carta/firma.js?v=2');
+          elegida=await comprobar(datos.egpCartaV2);
+          if(elegida?.id) datos={...datos,lista_activa:elegida.id,listaActiva:elegida.id,
+              repertorio_activo_ids:elegida.ids,repertorioActivoIds:elegida.ids};
+        }catch(e){console.warn('Carta pendiente',e)}
+        if(turno!==lecturaCarta)return;
+      }
       const desdeCache = snapshot?.metadata?.fromCache === true;
 
+      // La carta pública no sigue los cambios de lista del show.
+      if(!estado.modoForzado && !elegida?.id){
+        datos={...datos,lista_activa:'principal-diario',listaActiva:'principal-diario',
+               repertorio_activo_ids:null,repertorioActivoIds:null};
+      }
       estado.egpFirebasePedidosAutoritativo = snapshot.exists() && !desdeCache;
       if (snapshot.exists()) estado.egpFirebaseEstadoRecibidoMs = Date.now();
 
@@ -972,6 +990,9 @@ async function iniciarFirebase(firebaseConfig) {
       const idsRemotos = Array.isArray(datos.repertorio_activo_ids)
         ? datos.repertorio_activo_ids
         : (Array.isArray(datos.repertorioActivoIds) ? datos.repertorioActivoIds : null);
+      const nuevosIds=JSON.stringify(idsRemotos);
+      const cambioIds=estado.cartaIds!==nuevosIds;
+      estado.cartaIds=nuevosIds;
       estado.idsRepertorioRemoto = idsRemotos ? new Set(idsRemotos.map(String)) : null;
       const listaAplicable = (estado.idsRepertorioRemoto || modoValido(listaRemota))
         ? listaRemota
@@ -995,12 +1016,23 @@ async function iniciarFirebase(firebaseConfig) {
       };
 
       actualizarEstadoFirebase(desdeCache ? "Copia local" : "En línea", desdeCache ? "" : "online");
-      await comprobarReinicioAutomatico();
-
-      if (!estado.modoForzado && (estado.modo !== listaAplicable || bibliotecaCambio)) {
+      if(!consultaCarta)comprobarReinicioAutomatico().catch(console.warn);
+      if (!estado.modoForzado && (estado.modo !== listaAplicable || bibliotecaCambio || cambioIds || consultaCarta)) {
         aplicarModo(listaAplicable, false);
       }
       sincronizarInterfazRemota();
+      if(consultaCarta){
+        const listas=new Map();
+        for(const song of estado.todas){
+          for(const id of song.listas||[]){
+            if(!listas.has(id))listas.set(id,{id,name:nombreModo(id),ids:[],titles:[]});
+            listas.get(id).ids.push(String(song.id));
+            listas.get(id).titles.push([song.titulo,song.artista].filter(Boolean).join(" · "));
+          }
+        }
+        parent.postMessage({nonce:consultaCarta,version:elegida?.version||'',manual:!!elegida?.id,
+          active:estado.modo,name:nombreModo(estado.modo),ids:estado.base.map(x=>String(x.id)),items:[...listas.values()]},location.origin);
+      }
     };
 
     onSnapshot(
@@ -1548,6 +1580,7 @@ async function egpFetchLanV85(path, options = {}, timeoutMs = 1000) {
 }
 
 async function egpSincronizarLanV85(forzar = false) {
+  if(consultaCarta)return;
   if (document.hidden && !forzar) return;
 
   const botonAntes = egpPedidosPanelActivoV85();
@@ -1631,6 +1664,7 @@ async function egpSincronizarLanV85(forzar = false) {
 
 /* EGP_PUBLIC_LIBRARY_CORE_SYNC_V1 */
 async function egpSincronizarBibliotecaCoreV11(){
+  if(consultaCarta)return;
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),1200);
   try{
@@ -2187,7 +2221,7 @@ function mostrarSelectorAdmin() {
       <label class="admin-opcion">
         <input
           type="radio"
-          name="modoAdmin"
+          name="modoAdmin" disabled
           value="${modo.id}"
           ${modo.id === estado.configRemota.lista_activa ? "checked" : ""}
         >
@@ -2232,10 +2266,7 @@ async function guardarConfiguracionAdmin() {
     return;
   }
 
-  const listaElegida =
-    document.querySelector('input[name="modoAdmin"]:checked')?.value ||
-    estado.configRemota.lista_activa;
-
+  const listaElegida = estado.configRemota.lista_activa;
   const perfilElegido =
     document.querySelector('input[name="perfilClientes"]:checked')?.value ||
     "medio";
@@ -2248,8 +2279,7 @@ async function guardarConfiguracionAdmin() {
     await setDoc(
       estado.estadoRef,
       {
-        lista_activa: listaElegida,
-        listaActiva: listaElegida,
+
         pedidos_whatsapp: DOM.adminPedidosWhatsapp.checked,
         mostrar_cola: DOM.adminMostrarCola.checked,
         lugar,
@@ -3990,8 +4020,7 @@ async function iniciar() {
   capturarDOM();
   // V5: iniciar la sincronización LAN solo después de que el DOM exista.
   // Antes podía leer pedidos_panel=true demasiado pronto y no volver a renderizar los botones.
-  egpProgramarLanV85(150);
-  egpProgramarBibliotecaCoreV11(250);
+  if(!consultaCarta){egpProgramarLanV85(150);egpProgramarBibliotecaCoreV11(250);}
   const panelMode=new URLSearchParams(location.search).get("panel")==="1";
   if(panelMode){
     sessionStorage.setItem("egm-panel-auth","1");

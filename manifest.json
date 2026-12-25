@@ -16,25 +16,25 @@
   "lang": "es",
   "icons": [
     {
-      "src": "./assets/app-icon-192.png",
+      "src": "./assets/panel-icon-192-20261225.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./assets/app-icon-192.png",
+      "src": "./assets/panel-icon-maskable-192-20261225.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "./assets/app-icon-512.png",
+      "src": "./assets/panel-icon-512-20261225.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./assets/app-icon-512.png",
+      "src": "./assets/panel-icon-maskable-512-20261225.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
@@ -47,7 +47,7 @@
       "url": "./panel.html",
       "icons": [
         {
-          "src": "./assets/app-icon-192.png",
+          "src": "./assets/panel-icon-192-20261225.png",
           "sizes": "192x192"
         }
       ]
@@ -58,7 +58,7 @@
       "url": "./index.html",
       "icons": [
         {
-          "src": "./assets/app-icon-192.png",
+          "src": "./assets/panel-icon-192-20261225.png",
           "sizes": "192x192"
         }
       ]

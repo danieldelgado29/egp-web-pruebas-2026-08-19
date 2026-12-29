@@ -681,6 +681,7 @@ document.documentElement.dataset.egmVersion="6.36.92";
         if(!egpRemoteDesdeCache){
           latestRemoteServerState=data;
           latestRemoteState=data;
+          try{window.__egpPlaylistCloudV1?.(data);}catch(e){console.warn("Playlist snapshot",e);}
         }
 
         /*
@@ -3032,6 +3033,7 @@ document.documentElement.dataset.egmVersion="6.36.92";
         LOCAL_QUEUE_MODE!==true;
 
       LOCAL_QUEUE_MODE=true;
+      window.__egpPlaylistObserveCoreV1?.(snap,enteringLocalQueueMode);
 
       if(enteringLocalQueueMode){
         egpFirebaseQueueBridgeBaselineRevision=
@@ -10896,6 +10898,906 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
   }
 
   egpCrearInterfazPedidos();
+  /* EGP_PLAYLIST_V1 — library, storage and append-only queue integration. */
+  function egpInstallPlaylistsV1(){
+    const KEY='egp_playlists_v1', STORE='egp-panel-playlists-v1';
+    // EGP_PLAYLIST_CLOUD_SYNC_V1 — shared like repertories, not the show queue.
+    const PLAYLIST_CLOUD_ENABLED=true;
+    const by=id=>document.getElementById(id);
+    const MAX_BYTES=120000;
+    const clean=v=>{
+      if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length>200)throw Error('Playlists inválidas');
+      const out={};
+      for(const [id,r] of Object.entries(v)){
+        if(!/^pl-[A-Za-z0-9-]{1,97}$/.test(id)||!r||!Number.isSafeInteger(r.clock)||r.clock<=0||typeof r.writer!=='string'||!r.writer||r.writer.length>100||typeof r.name!=='string'||r.name.length>100||!Array.isArray(r.songIds)||r.songIds.length>300||r.songIds.some(s=>typeof s!=='string'||!s||s.length>120)||new Set(r.songIds).size!==r.songIds.length)throw Error('Playlist inválida');
+        const deleted=r.deleted===true;
+        if(!deleted&&(!r.name.trim()||!r.songIds.length))throw Error('Faltan nombre o canciones');
+        out[id]={clock:r.clock,writer:r.writer,deleted,name:deleted?'':r.name.trim(),songIds:deleted?[]:[...r.songIds]};
+      }
+      if(new TextEncoder().encode(JSON.stringify(out)).length>MAX_BYTES)throw Error('Almacenamiento de playlists lleno');
+      return out;
+    };
+    const signature=v=>JSON.stringify(Object.keys(v).sort().map(k=>[k,v[k]]));
+    const merge=(a,b)=>{
+      const out={...a};
+      for(const [id,r] of Object.entries(b)){
+        const p=out[id];
+        if(!p||r.clock>p.clock||(r.clock===p.clock&&r.writer>p.writer))out[id]=r;
+      }
+      return clean(out);
+    };
+    let entries={}, storageOK=true;
+    try{entries=clean(JSON.parse(localStorage.getItem(STORE)||'{}'));}catch(e){storageOK=false;console.warn('Playlist caché',e);}
+    const persist=v=>{
+      const next=clean(v);
+      localStorage.setItem(STORE,JSON.stringify(next));
+      entries=next;storageOK=true;
+    };
+    const list=()=>Object.entries(entries).filter(([,r])=>!r.deleted).sort((a,b)=>a[1].name.localeCompare(b[1].name,'es',{sensitivity:'base'}));
+    let draft=null,baseDraft='',busy=false,syncing=false,rerun=false,lastSync=0,cloudOK=false,coreOK=false,cloudSig=null,lastCoreRevision=null;
+    const draftSig=()=>draft?JSON.stringify([draft.name,draft.songIds]):'';
+    const dirty=()=>draft&&draftSig()!==baseDraft;
+    const discard=()=>!dirty()||window.confirm('¿Descartar los cambios sin guardar?');
+    const uuid=()=> 'pl-'+(globalThis.crypto?.randomUUID?.()||Date.now()+'-'+Math.random().toString(36).slice(2));
+    const songs=()=>new Map(state.songs.map(s=>[String(s.id),s]));
+    const title=id=>songs().get(id)?.titulo||('Canción no disponible ('+id+')');
+    const compatible=r=>{
+      const available=new Set(repertoireSongs().map(s=>String(s.id)));
+      return r.songIds.length>0&&r.songIds.every(id=>available.has(id));
+    };
+    const status=()=>{
+      const label=!storageOK?'No se pudo leer el almacenamiento local':syncing?'Sincronizando…':coreOK&&cloudOK?'Guardado · Core e internet':coreOK?'Guardado · Core local':cloudOK?'Guardado · Internet':'Guardado en este dispositivo';
+      for(const el of document.querySelectorAll('.egp-pl-status'))el.textContent=label;
+    };
+    const bounded=(job,ms=6500)=>new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Sin conexión')),ms);
+      Promise.resolve(job).then(v=>{clearTimeout(timer);resolve(v);},e=>{clearTimeout(timer);reject(e);});
+    });
+    const accept=v=>{
+      const joined=merge(entries,clean(v||{}));
+      if(signature(joined)!==signature(entries)){persist(joined);renderLists();}
+    };
+    async function sync(force=false){
+      if(syncing){if(force)rerun=true;return;}
+      if(!force&&Date.now()-lastSync<45000)return;
+      if(!storageOK)return;
+      syncing=true;lastSync=Date.now();status();
+      try{
+        coreOK=false;cloudOK=false;
+        // Read first, merge before publishing. Neither service can erase the cache.
+        let coreSig=null;
+        try{
+          const result=await localQueueRequest('/api/playlists');
+          accept(result.entries);coreOK=true;coreSig=signature(clean(result.entries));
+          if(coreSig!==signature(entries)){
+            const saved=await localQueueRequest('/api/playlists',{entries});
+            accept(saved.entries);coreSig=signature(clean(saved.entries));
+          }
+        }catch(e){coreOK=false;console.debug('Playlists Core:',e.message);}
+        if(PLAYLIST_CLOUD_ENABLED&&!EGP_AUDIT_LOCAL){
+          try{
+            if(!remoteStateRef)await bounded(initRemoteSync(true));
+            if(!remoteStateRef||!remoteRunTransaction)throw Error('Internet no disponible');
+            // Reuse the latest server snapshot if it already contains the exact merged set.
+            const cached=latestRemoteServerState?.[KEY];
+            if(cached)accept(cached);
+            const localSig=signature(entries);
+            if(Object.keys(entries).length===0&&cached===undefined&&latestRemoteServerState){
+              cloudOK=true;
+            }else if(cached&&signature(clean(cached))===localSig){
+              cloudOK=true;
+            }else{
+              const result=await bounded(remoteRunTransaction(remoteDb,async tx=>{
+                const snap=await tx.get(remoteStateRef);
+                if(!snap.exists())throw Error('Configuración no disponible');
+                const previous=clean(snap.data()?.[KEY]||{});
+                const joined=merge(previous,entries);
+                if(signature(previous)!==signature(joined))tx.update(remoteStateRef,{[KEY]:joined});
+                return joined;
+              }));
+              accept(result);cloudOK=true;
+            }
+          }catch(e){console.debug('Playlists internet:',e.message);}
+        }
+        if(coreOK&&coreSig!==signature(entries)){
+          try{
+            const current=await localQueueRequest('/api/playlists',{entries});
+            accept(current.entries);
+          }catch(e){coreOK=false;console.debug('Playlists Core escritura:',e.message);}
+        }
+      }finally{syncing=false;status();if(rerun){rerun=false;setTimeout(()=>sync(true),0);}}
+    }
+    // Cloud changes are received by the existing Firestore listener, no new listener or timer.
+    window.__egpPlaylistCloudV1=data=>{
+      if(!PLAYLIST_CLOUD_ENABLED)return;
+      try{
+        const v=clean(data?.[KEY]||{});
+        const sig=signature(v);
+        if(sig===cloudSig)return;
+        cloudSig=sig;accept(v);
+        if(signature(entries)!==sig||Object.keys(v).length)sync(true);
+      }catch(e){console.warn('Playlists snapshot:',e);}
+    };
+    window.__egpPlaylistObserveCoreV1=(snapshot,entering)=>{
+      const revision=snapshot?.playlistRevision;
+      if(revision===undefined)return;
+      if(entering||revision!==lastCoreRevision){
+        lastCoreRevision=revision;
+        sync(true);
+      }
+    };
+
+    const style=document.createElement('style');
+    style.textContent=`
+      #egpPlaylistManager .egp-pl-ordered,#egpPlaylistManager .egp-pl-catalog{display:grid;gap:6px;max-height:245px;overflow:auto;padding:2px}
+      #egpPlaylistManager .egp-pl-row{display:flex;align-items:center;gap:6px;padding:8px;border:1px solid #30343d;background:#15181e;border-radius:10px}
+      #egpPlaylistManager .egp-pl-row strong{flex:1;min-width:0;overflow-wrap:anywhere;font-size:.88rem}
+      #egpPlaylistManager .egp-pl-mini{border:1px solid #41454e;background:#272b34;border-radius:8px;color:#fff;min-width:30px;min-height:32px;cursor:pointer}
+      #egpPlaylistManager .egp-pl-mini:disabled{opacity:.35}
+      #egpPlaylistManager .egp-pl-label{font-size:.85rem;color:#abb0ba;margin:12px 0 5px}
+      .egp-pl-status{font-size:.78rem;color:#a7aab4;margin:8px 0}
+      #egpPlaylistLive .egp-pl-live-list{display:grid;gap:8px;max-height:55vh;overflow:auto;margin:12px 0}
+      #egpPlaylistLive .egp-pl-live-list button:disabled{opacity:.45}
+      #egpPlaylistManager .repertoire-tools{flex-wrap:wrap}
+      #egpPlaylistManager .module-actions{flex-wrap:wrap}
+      #egpPlaylistToolbarGroup{display:flex!important;align-items:center;gap:6px;min-width:0;justify-self:end}
+      .egp-mac-desktop body.live-mode #egpPlaylistToolbarGroup{grid-column:4!important}
+      #egpPlaylistBtn{white-space:nowrap;background:#302b45;color:#fff}
+      @media(orientation:portrait){body.live-mode .live-toolbar-right{grid-template-columns:repeat(5,minmax(0,1fr))!important}body.live-mode #egpPlaylistToolbarGroup{display:contents!important}body.live-mode #egpPlaylistToolbarGroup>button{width:100%!important;min-width:0!important;padding-inline:3px!important;font-size:11px!important}}
+      @media(max-width:760px){#egpPlaylistToolbarGroup{gap:3px}#egpPlaylistBtn{padding-inline:6px!important;font-size:11px!important;min-width:0}#egpPlaylistManager .repertoire-manager-layout{display:flex;flex-direction:column}#egpPlaylistManager .repertoire-sidebar{max-height:130px;overflow:auto}#egpPlaylistManager .egp-pl-ordered,#egpPlaylistManager .egp-pl-catalog{max-height:190px}}
+      /* EGP_PLAYLIST_COMPACT_LAYOUT_V2 */
+      #egpPlaylistManager{
+        --pl-row-height:42px;--pl-row-gap:5px;
+        max-width:100%;max-height:100%;overflow:hidden
+      }
+      #egpPlaylistManager .repertoire-manager-card{
+        width:min(1120px,calc(100vw - 24px));
+        height:min(820px,calc(100vh - 24px));
+        height:min(820px,calc(100dvh - 24px));
+        max-height:calc(100vh - 24px);
+        max-height:calc(100dvh - 24px);
+        padding:14px 16px;overflow:hidden;
+        display:grid;grid-template-columns:minmax(0,1fr) auto;
+        grid-template-rows:auto auto minmax(0,1fr);gap:4px 10px
+      }
+      #egpPlaylistManager .repertoire-manager-card>h3{
+        grid-area:1/1/2/2;margin:0;font-size:1.22rem;line-height:1.25
+      }
+      #egpPlaylistManager .repertoire-manager-card>.egp-pl-status{
+        grid-area:2/1/3/2;margin:0;font-size:.75rem;line-height:1.25
+      }
+      #egpPlaylistManager .repertoire-manager-card>.repertoire-tools{
+        grid-area:1/2/3/3;margin:0 46px 0 0;gap:6px;
+        align-self:center;flex-wrap:nowrap
+      }
+      #egpPlaylistManager #egpPlClose{right:12px;top:12px;width:36px;height:36px}
+      #egpPlaylistManager .repertoire-tools button,
+      #egpPlaylistManager .repertoire-actions button{
+        padding:8px 12px;min-height:38px;box-shadow:none;font-size:.84rem;
+        white-space:nowrap;border-radius:10px
+      }
+      #egpPlaylistManager .repertoire-manager-layout{
+        grid-area:3/1/4/3;display:grid;grid-template-columns:230px minmax(0,1fr);
+        gap:10px;align-items:stretch;min-height:0;min-width:0;margin-top:6px
+      }
+      #egpPlaylistManager .repertoire-sidebar{
+        max-height:none;min-height:0;min-width:0;overflow:hidden;padding:10px;
+        display:flex;flex-direction:column;gap:5px;align-self:stretch
+      }
+      #egpPlaylistManager .repertoire-sidebar-title{padding:0 2px 4px}
+      #egpPlaylistManager #egpPlList{overflow:auto;min-height:0;gap:5px}
+      #egpPlaylistManager #egpPlList .repertoire-select{padding:8px 10px;border-radius:10px}
+      #egpPlaylistManager #egpPlEditor{
+        display:flex;flex-direction:column;gap:6px;min-width:0;min-height:0;
+        padding:10px;overflow:hidden
+      }
+      #egpPlaylistManager #egpPlEditor[hidden],
+      #egpPlaylistManager #egpPlDelete[hidden]{display:none!important}
+      #egpPlaylistManager .repertoire-editor-head{
+        order:0;display:grid;grid-template-columns:minmax(0,1fr) auto;
+        gap:8px;align-items:stretch;flex:0 0 auto
+      }
+      #egpPlaylistManager .repertoire-name-field{padding:6px 9px;gap:3px;border-radius:10px}
+      #egpPlaylistManager .repertoire-name-field span{font-size:.72rem}
+      #egpPlaylistManager #egpPlName{height:36px;padding:6px 9px;font-size:.95rem}
+      #egpPlaylistManager .repertoire-count-card{
+        display:flex;flex-direction:column;justify-content:center;
+        min-width:75px;min-height:0;gap:1px;padding:5px 9px;border-radius:10px
+      }
+      #egpPlaylistManager .repertoire-count-card strong{font-size:1.3rem;line-height:1.15}
+      #egpPlaylistManager .repertoire-count-card span{font-size:.7rem}
+      #egpPlaylistManager .repertoire-actions{
+        order:1;margin:0;display:flex;gap:6px;flex-wrap:nowrap;flex:0 0 auto
+      }
+      #egpPlaylistManager .repertoire-actions .danger-btn{margin-right:auto}
+      #egpPlaylistManager .repertoire-actions button{width:auto}
+      #egpPlaylistManager #egpPlSave{margin-left:auto}
+      #egpPlaylistManager #egpPlEditor>.egp-pl-label{
+        order:2;margin:3px 0 0;font-size:.78rem;flex:0 0 auto
+      }
+      #egpPlaylistManager #egpPlOrder{
+        order:3;display:grid;grid-auto-rows:var(--pl-row-height);align-content:start;
+        gap:var(--pl-row-gap);padding:0 3px 0 0;flex:0 0 auto;
+        max-height:calc(var(--pl-row-height) * 3 + var(--pl-row-gap) * 2);
+        overflow-y:auto;overscroll-behavior:contain;min-width:0
+      }
+      #egpPlaylistManager .repertoire-song-search{
+        order:4;display:block;margin:1px 0 0;flex:0 0 auto
+      }
+      #egpPlaylistManager #egpPlSearch{
+        display:block;width:100%;min-height:36px;font-size:16px;
+        padding:5px 9px;box-sizing:border-box
+      }
+      #egpPlaylistManager #egpPlCatalog{
+        order:5;display:grid;grid-auto-rows:var(--pl-row-height);align-content:start;
+        gap:var(--pl-row-gap);padding:0 3px 0 0;flex:1 1 0;min-height:0;max-height:none;
+        overflow-y:auto;overscroll-behavior:contain
+      }
+      #egpPlaylistManager .egp-pl-row{
+        height:var(--pl-row-height);min-height:var(--pl-row-height);
+        padding:3px 7px;gap:5px;border-radius:9px;min-width:0
+      }
+      #egpPlaylistManager .egp-pl-row strong{
+        white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.85rem
+      }
+      #egpPlaylistManager .egp-pl-mini{min-width:34px;min-height:34px;padding:0 5px}
+      @media(max-width:780px){
+        #egpPlaylistManager{--pl-row-height:44px;--pl-row-gap:4px}
+        #egpPlaylistManager .repertoire-manager-card{
+          width:calc(100vw - 12px);
+          height:calc(100vh - 12px);height:calc(100dvh - 12px);
+          max-height:calc(100vh - 12px);max-height:calc(100dvh - 12px);
+          padding:10px;grid-template-columns:minmax(0,1fr);
+          grid-template-rows:auto auto auto minmax(0,1fr);gap:4px;border-radius:15px
+        }
+        #egpPlaylistManager .repertoire-manager-card>h3{grid-area:1/1/2/2;padding-right:42px}
+        #egpPlaylistManager .repertoire-manager-card>.egp-pl-status{grid-area:2/1/3/2;padding-right:42px}
+        #egpPlaylistManager .repertoire-manager-card>.repertoire-tools{
+          grid-area:3/1/4/2;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:5px
+        }
+        #egpPlaylistManager .repertoire-tools button,
+        #egpPlaylistManager .repertoire-actions button{
+          padding:6px 4px;min-height:40px;font-size:.77rem
+        }
+        #egpPlaylistManager .repertoire-manager-layout{
+          grid-area:4/1/5/2;display:flex;flex-direction:column;gap:5px;margin-top:2px
+        }
+        #egpPlaylistManager .repertoire-sidebar{
+          flex:0 0 auto;padding:5px 6px;gap:3px;max-height:none;border-radius:10px
+        }
+        #egpPlaylistManager .repertoire-sidebar-title{padding:0 2px;font-size:.74rem}
+        #egpPlaylistManager #egpPlList{
+          flex-direction:row;display:flex;gap:5px;overflow-x:auto;overflow-y:hidden
+        }
+        #egpPlaylistManager #egpPlList .repertoire-select{
+          flex:0 0 auto;width:auto;min-width:124px;max-width:190px;
+          padding:5px 7px;gap:5px;font-size:.8rem
+        }
+        #egpPlaylistManager #egpPlList .repertoire-select span{gap:1px}
+        #egpPlaylistManager #egpPlList .repertoire-select small{font-size:.68rem}
+        #egpPlaylistManager #egpPlList .repertoire-select b{font-size:.9rem}
+        #egpPlaylistManager #egpPlEditor{flex:1 1 0;padding:6px;gap:4px;border-radius:12px}
+        #egpPlaylistManager #egpPlName{font-size:16px}
+        #egpPlaylistManager .repertoire-actions{gap:4px}
+        #egpPlaylistManager .repertoire-actions button{flex:1;min-width:0;width:auto}
+        #egpPlaylistManager #egpPlSave{flex:1.4}
+        #egpPlaylistManager .egp-pl-row{padding:2px 5px}
+        #egpPlaylistManager .egp-pl-row strong{font-size:.8rem}
+        #egpPlaylistManager .egp-pl-mini{min-width:36px;min-height:36px}
+      }
+      @media(max-height:570px){
+        #egpPlaylistManager .repertoire-manager-card{overflow-y:auto;grid-template-rows:auto auto minmax(420px,1fr)}
+        #egpPlaylistManager #egpPlCatalog{min-height:90px}
+      }
+      @media(max-width:780px) and (max-height:570px){
+        #egpPlaylistManager .repertoire-manager-card{grid-template-rows:auto auto auto minmax(460px,1fr)}
+      }
+      /* END EGP_PLAYLIST_COMPACT_LAYOUT_V2 */
+      /* EGP_PLAYLIST_DRAG_STYLE_V1 */
+      #egpPlaylistManager #egpPlOrder{position:relative}
+      #egpPlaylistManager .egp-pl-grip{
+        touch-action:none;user-select:none;-webkit-user-select:none;
+        -webkit-touch-callout:none;cursor:grab;color:#c6bfde;background:#292638;
+        flex:0 0 auto;font-size:16px;font-weight:900;line-height:1
+      }
+      #egpPlaylistManager #egpPlOrder.egp-pl-drag-active{
+        user-select:none;-webkit-user-select:none;cursor:grabbing;scroll-behavior:auto
+      }
+      #egpPlaylistManager #egpPlOrder.egp-pl-drag-active .egp-pl-row{
+        position:relative;transition:transform 155ms cubic-bezier(.22,.75,.25,1)
+      }
+      #egpPlaylistManager #egpPlOrder.egp-pl-drag-active .egp-pl-drag-source{
+        z-index:3;transition:none;background:#302b42;border-color:#a39bc9;
+        box-shadow:0 7px 18px rgb(0 0 0/.48);cursor:grabbing
+      }
+      #egpPlaylistManager .egp-pl-drag-source .egp-pl-grip{cursor:grabbing;color:#fff}
+      @media(prefers-reduced-motion:reduce){
+        #egpPlaylistManager #egpPlOrder.egp-pl-drag-active .egp-pl-row{transition:none}
+      }
+      /* END EGP_PLAYLIST_DRAG_STYLE_V1 */
+      /* EGP_PLAYLIST_FULL_ORDER_V1 */
+      #egpPlaylistManager .egp-pl-order-head{
+        order:2;display:flex;align-items:center;justify-content:space-between;
+        gap:6px;flex:0 0 auto;min-width:0
+      }
+      #egpPlaylistManager .egp-pl-order-head .egp-pl-label{margin:0;font-size:.78rem}
+      #egpPlaylistManager .egp-pl-order-actions{display:flex;gap:5px;flex:0 0 auto}
+      #egpPlaylistManager .egp-pl-order-actions button{
+        min-height:32px;padding:5px 8px;font-size:.78rem;white-space:nowrap
+      }
+      #egpPlaylistManager #egpPlFullHeader[hidden]{display:none!important}
+      #egpPlaylistManager.egp-pl-full-order{
+        width:100vw;height:100vh;height:100dvh;max-width:100vw;max-height:100dvh;
+        margin:0;border:0;overflow:hidden;background:#17191f
+      }
+      #egpPlaylistManager.egp-pl-full-order .repertoire-manager-card{
+        width:100%;height:100%;max-width:none;max-height:none;margin:0;
+        border:0;border-radius:0;display:flex;flex-direction:column;overflow:hidden;
+        padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))
+      }
+      #egpPlaylistManager.egp-pl-full-order .repertoire-manager-card>h3,
+      #egpPlaylistManager.egp-pl-full-order .repertoire-manager-card>.egp-pl-status,
+      #egpPlaylistManager.egp-pl-full-order .repertoire-manager-card>.repertoire-tools,
+      #egpPlaylistManager.egp-pl-full-order #egpPlClose,
+      #egpPlaylistManager.egp-pl-full-order .repertoire-sidebar,
+      #egpPlaylistManager.egp-pl-full-order .repertoire-editor-head,
+      #egpPlaylistManager.egp-pl-full-order .repertoire-actions,
+      #egpPlaylistManager.egp-pl-full-order .egp-pl-order-head,
+      #egpPlaylistManager.egp-pl-full-order .repertoire-song-search,
+      #egpPlaylistManager.egp-pl-full-order #egpPlCatalog{display:none!important}
+      #egpPlaylistManager.egp-pl-full-order .repertoire-manager-layout{
+        display:flex;flex-direction:column;flex:1 1 0;min-height:0;margin:0;gap:0
+      }
+      #egpPlaylistManager.egp-pl-full-order #egpPlEditor{
+        flex:1 1 0;display:flex;min-height:0;gap:8px;padding:0;overflow:hidden;
+        border:0;border-radius:0;background:transparent
+      }
+      #egpPlaylistManager #egpPlFullHeader{
+        display:flex;order:0;align-items:center;gap:9px;flex:0 0 auto;
+        border-bottom:1px solid #2b2f38;padding:2px 0 8px
+      }
+      #egpPlaylistManager .egp-pl-full-title{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+      #egpPlaylistManager .egp-pl-full-title strong{font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      #egpPlaylistManager .egp-pl-full-title small{font-size:.72rem;color:#a7aab4}
+      #egpPlaylistManager #egpPlFullHeader button{min-height:40px;padding:7px 11px;font-size:.85rem;box-shadow:none;white-space:nowrap}
+      #egpPlaylistManager.egp-pl-full-order #egpPlOrder{
+        order:1;flex:1 1 0;min-height:0;height:auto;max-height:none;overflow:auto;
+        --pl-row-height:50px;--pl-row-gap:6px
+      }
+      #egpPlaylistManager.egp-pl-full-order .egp-pl-row{padding:4px 8px}
+      #egpPlaylistManager.egp-pl-full-order .egp-pl-grip{min-width:42px;min-height:40px}
+      #egpPlaylistManager.egp-pl-full-order .egp-pl-row strong{font-size:.95rem}
+      #egpListExportDialog .module-note{margin:4px 0 14px;overflow-wrap:anywhere}
+      #egpListExportDialog .egp-export-format{display:flex;gap:10px}
+      #egpListExportDialog .egp-export-format button{flex:1;min-height:44px}
+      #repertoiresDialog .egp-rep-view-actions{display:flex;justify-content:flex-end;gap:6px;margin:8px 0}
+      #repertoiresDialog .egp-rep-view-actions button{font-size:.82rem;padding:7px 10px}
+
+
+
+
+
+
+
+
+
+
+      @media(max-width:780px){
+        #egpPlaylistManager .egp-pl-order-head .egp-pl-label{font-size:.72rem}
+        #egpPlaylistManager .egp-pl-order-actions button{font-size:.73rem;padding:5px 6px;min-height:36px}
+        #egpPlaylistManager #egpPlFullHeader{gap:5px;flex-wrap:wrap}
+        #egpPlaylistManager #egpPlFullHeader button{padding:7px 8px;font-size:.78rem}
+        #egpPlaylistManager .egp-pl-full-title{flex:1 1 90px}
+        #egpPlaylistManager.egp-pl-full-order #egpPlOrder{--pl-row-height:48px;--pl-row-gap:5px}
+        #egpPlaylistManager.egp-pl-full-order .egp-pl-row strong{font-size:.83rem}
+
+
+      }
+      /* END EGP_PLAYLIST_FULL_ORDER_V1 */
+    `;
+    document.head.append(style);
+    const make=(tag,cls,txt)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;return el;};
+    const btn=(txt,fn,cls='egp-pl-mini')=>{const el=make('button',cls,txt);el.type='button';el.addEventListener('click',fn);return el;};
+    const manager=make('dialog','modal');manager.id='egpPlaylistManager';
+    manager.innerHTML=`<div class="module-card repertoire-manager-card">
+      <button type="button" class="modal-x" id="egpPlClose" aria-label="Cerrar">×</button><h3>Playlist</h3>
+      <p class="egp-pl-status"></p><div class="repertoire-tools"><button type="button" class="primary-btn" id="egpPlNew">Nueva playlist</button><button type="button" class="secondary-btn" id="egpPlFromQueue">Guardar cola actual</button></div>
+      <div class="repertoire-manager-layout"><aside class="repertoire-sidebar"><div class="repertoire-sidebar-title"><strong>Playlists</strong><span id="egpPlCount"></span></div><div class="repertoire-list" id="egpPlList"></div></aside>
+      <section class="repertoire-editor" id="egpPlEditor" hidden><div id="egpPlFullHeader" hidden><button type="button" class="secondary-btn" id="egpPlFullBack">← Volver</button><div class="egp-pl-full-title"><strong id="egpPlFullTitle"></strong><small id="egpPlFullCount"></small></div><button type="button" class="secondary-btn" id="egpPlFullExport">Exportar</button><button type="button" class="primary-btn" id="egpPlFullSave">Guardar</button></div><div class="repertoire-editor-head"><label class="field repertoire-name-field"><span>Nombre</span><input id="egpPlName" maxlength="100" placeholder="Ej. Bailables" autocomplete="off"></label><div class="repertoire-count-card"><strong id="egpPlSongCount">0</strong><span>canciones</span></div></div>
+      <div class="module-actions repertoire-actions"><button type="button" class="danger-btn" id="egpPlDelete">Eliminar</button><button type="button" class="secondary-btn" id="egpPlDuplicate">Duplicar</button><button type="button" class="primary-btn" id="egpPlSave">Guardar cambios</button></div>
+      <div class="egp-pl-order-head"><p class="egp-pl-label">Orden de la playlist</p><div class="egp-pl-order-actions"><button type="button" class="secondary-btn" id="egpPlEditOrder">Editar orden</button><button type="button" class="secondary-btn" id="egpPlExport">Exportar</button></div></div><div class="egp-pl-ordered" id="egpPlOrder"></div>
+      <div class="edit-search repertoire-song-search"><input type="search" id="egpPlSearch" placeholder="Buscar canción o artista" autocomplete="off"></div><div class="egp-pl-catalog" id="egpPlCatalog"></div>
+      </section></div></div>`;
+    document.body.append(manager);
+    const live=make('dialog','modal');live.id='egpPlaylistLive';
+    live.innerHTML=`<div class="module-card compact-card"><button type="button" class="modal-x" id="egpPlLiveClose" aria-label="Cerrar">×</button><h3>Playlist</h3><p class="egp-pl-status"></p><div class="egp-pl-live-list" id="egpPlLiveList"></div><button type="button" class="secondary-btn" id="egpPlLiveSave">Guardar cola actual</button><button type="button" class="secondary-btn" id="egpPlLiveManage">Administrar playlists</button></div>`;
+    document.body.append(live);
+    function select(id,name,ids){
+      if(!discard())return;
+      const r=entries[id];
+      draft={id,name:name??r?.name??'',songIds:[...(ids??r?.songIds??[])],clock:r?.clock||0};
+      baseDraft=draftSig();
+      by('egpPlName').value=draft.name;by('egpPlSearch').value='';by('egpPlOrder').scrollTop=0;
+      by('egpPlEditor').hidden=false;renderLists();renderEditor();
+    }
+    function renderLists(){
+      const all=list(),side=by('egpPlList'),target=by('egpPlLiveList');
+      side.replaceChildren();target.replaceChildren();by('egpPlCount').textContent=all.length;for(const id of ['egpPlLiveClose','egpPlLiveSave','egpPlLiveManage'])by(id).disabled=busy;
+      const card=(id,r,fn)=>{
+        const b=btn('',fn,'repertoire-select');
+        const span=make('span');span.append(make('strong','',r.name),make('small','',r.songIds.length+' canciones'));b.append(span,make('b','','›'));return b;
+      };
+      for(const [id,r] of all){
+        const b=card(id,r,()=>select(id));if(draft?.id===id)b.classList.add('is-active');side.append(b);
+        if(compatible(r)){const q=card(id,r,()=>load(id));q.disabled=busy;target.append(q);}
+      }
+      if(!all.length)side.append(make('p','egp-pl-label','Todavía no hay playlists.'));
+      if(!target.children.length)target.append(make('p','egp-pl-label','No hay playlists compatibles con este repertorio.'));
+      status();
+    }
+    // EGP_PLAYLIST_DRAG_V1 — pointer/touch reorder with animated slots.
+    let playlistDrag=null;
+    function playlistDragTarget(slots,top){
+      let target=0,distance=Infinity;
+      slots.forEach((slot,i)=>{const d=Math.abs(slot-top);if(d<distance){distance=d;target=i;}});
+      return target;
+    }
+    function playlistReorderIds(ids,from,to){
+      if(from<0||to<0||from>=ids.length||to>=ids.length||from===to)return ids.slice();
+      const next=ids.slice();next.splice(to,0,next.splice(from,1)[0]);return next;
+    }
+    function playlistCancelDrag(){
+      if(playlistDrag)playlistFinishDrag(false);
+    }
+    function playlistPaintDrag(schedule=true,allowScroll=true){
+      const d=playlistDrag;
+      if(!d||!d.active)return;
+      const {order,rows,from,row}=d;
+      if(!row.isConnected||draft?.id!==d.draftId||!manager.open){playlistFinishDrag(false);return;}
+      const rect=order.getBoundingClientRect();
+      const edge=Math.min(26,rect.height/4);
+      // Only while a grip is being dragged: scroll when approaching either edge.
+      let scroll=0;
+      if(d.y<rect.top+edge)scroll=-Math.min(12,2+(rect.top+edge-d.y)*.28);
+      else if(d.y>rect.bottom-edge)scroll=Math.min(12,2+(d.y-rect.bottom+edge)*.28);
+      if(allowScroll&&scroll)order.scrollTop+=scroll;
+      const slots=rows.map(r=>r.offsetTop);
+      const low=order.scrollTop;
+      const high=Math.max(low,order.scrollTop+order.clientHeight-row.offsetHeight);
+      const desired=d.y-rect.top+order.scrollTop-d.grab;
+      const top=Math.max(low,Math.min(high,desired));
+      const to=playlistDragTarget(slots,top);
+      d.to=to;
+      for(let i=0;i<rows.length;i++){
+        let shift=0;
+        if(i===from)shift=top-slots[from];
+        else if(from<to&&i>from&&i<=to)shift=slots[i-1]-slots[i];
+        else if(to<from&&i>=to&&i<from)shift=slots[i+1]-slots[i];
+        rows[i].style.transform='translateY('+shift+'px)';
+      }
+      if(schedule)d.frame=requestAnimationFrame(()=>playlistPaintDrag());
+    }
+    function playlistFinishDrag(commit){
+      const d=playlistDrag;
+      if(!d)return;
+      playlistDrag=null;
+      if(d.frame)cancelAnimationFrame(d.frame);
+      document.removeEventListener('pointermove',d.move,true);
+      document.removeEventListener('pointerup',d.up,true);
+      document.removeEventListener('pointercancel',d.cancel,true);
+      window.removeEventListener('blur',d.cancel);
+      d.grip.removeEventListener('lostpointercapture',d.cancel);
+      try{if(d.grip.hasPointerCapture(d.pointer))d.grip.releasePointerCapture(d.pointer);}catch(_){}
+      const order=d.order;
+      const canCommit=commit&&d.active&&d.from!==d.to&&draft?.id===d.draftId&&
+        draft.songIds.length===d.ids.length&&draft.songIds.every((id,i)=>id===d.ids[i]);
+      const before=canCommit?new Map(d.ids.map((id,i)=>[id,d.rows[i].getBoundingClientRect().top])):null;
+      order.classList.remove('egp-pl-drag-active');
+      for(const r of d.rows){r.classList.remove('egp-pl-drag-source');r.style.transform='';}
+      if(!canCommit)return;
+      draft.songIds=playlistReorderIds(draft.songIds,d.from,d.to);
+      renderEditor();
+      // FLIP animation: finish the last few pixels from rendered drag positions.
+      if(!window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches){
+        Array.from(order.children).forEach((r,i)=>{
+          const old=before.get(draft.songIds[i]);if(old===undefined)return;
+          const delta=old-r.getBoundingClientRect().top;
+          if(Math.abs(delta)>1&&typeof r.animate==='function'){
+            r.animate([{transform:'translateY('+delta+'px)'},{transform:'translateY(0)'}],
+              {duration:160,easing:'cubic-bezier(.22,.75,.25,1)'});
+          }
+        });
+      }
+    }
+    function playlistBeginDrag(event,grip,index){
+      if(event.isPrimary===false||(event.pointerType==='mouse'&&event.button!==0)||!draft||draft.songIds.length<2)return;
+      event.preventDefault();
+      playlistCancelDrag();
+      const order=by('egpPlOrder'),rows=Array.from(order.children),row=rows[index];
+      if(!row)return;
+      const pointer=event.pointerId;
+      const d={order,rows,row,grip,pointer,from:index,to:index,ids:draft.songIds.slice(),draftId:draft.id,
+        y:event.clientY,start:event.clientY,grab:event.clientY-row.getBoundingClientRect().top,active:false,frame:0};
+      d.move=e=>{
+        if(e.pointerId!==pointer)return;
+        e.preventDefault();d.y=e.clientY;
+        if(!d.active&&Math.abs(d.y-d.start)>=4){
+          d.active=true;order.classList.add('egp-pl-drag-active');row.classList.add('egp-pl-drag-source');
+          playlistPaintDrag();
+        }
+      };
+      d.up=e=>{if(e.pointerId===pointer){e.preventDefault();d.y=e.clientY;if(d.active)playlistPaintDrag(false,false);playlistFinishDrag(true);}};
+      d.cancel=e=>{if(e.pointerId===undefined||e.pointerId===pointer)playlistFinishDrag(false);};
+      playlistDrag=d;
+      document.addEventListener('pointermove',d.move,{capture:true,passive:false});
+      document.addEventListener('pointerup',d.up,{capture:true,passive:false});
+      document.addEventListener('pointercancel',d.cancel,true);
+      window.addEventListener('blur',d.cancel);
+      grip.addEventListener('lostpointercapture',d.cancel);
+      try{grip.setPointerCapture(pointer);}catch(_){}
+    }
+    function playlistDragGrip(id,index){
+      const grip=make('button','egp-pl-mini egp-pl-grip','☰');grip.type='button';
+      grip.setAttribute('aria-label','Arrastrar '+title(id)+'; usa flechas arriba y abajo para mover');
+      grip.title='Arrastra para cambiar el orden';
+      grip.disabled=draft.songIds.length<2;
+      grip.addEventListener('pointerdown',e=>playlistBeginDrag(e,grip,index));
+      grip.addEventListener('keydown',e=>{
+        if(e.key!=='ArrowUp'&&e.key!=='ArrowDown')return;
+        e.preventDefault();
+        const target=index+(e.key==='ArrowUp'?-1:1);
+        if(target<0||target>=draft.songIds.length)return;
+        move(index,target-index);
+        const next=by('egpPlOrder').children[target];
+        next?.scrollIntoView?.({block:'nearest'});
+        next?.querySelector('.egp-pl-grip')?.focus({preventScroll:true});
+      });
+      return grip;
+    }
+    manager.addEventListener('close',playlistCancelDrag);
+    // END EGP_PLAYLIST_DRAG_V1
+    function renderEditor(){
+      playlistCancelDrag();
+      if(!draft)return;
+      by('egpPlSongCount').textContent=draft.songIds.length;
+      updateFullOrderTitle();
+      by('egpPlDelete').hidden=!entries[draft.id]||entries[draft.id].deleted;
+      const order=by('egpPlOrder'),scrollBefore=order.scrollTop;order.replaceChildren();
+      draft.songIds.forEach((id,i)=>{
+        const row=make('div','egp-pl-row');
+        const up=btn('↑',()=>move(i,-1)),down=btn('↓',()=>move(i,1));
+        up.disabled=i===0;down.disabled=i===draft.songIds.length-1;
+        up.ariaLabel='Subir '+title(id);down.ariaLabel='Bajar '+title(id);
+        const del=btn('×',()=>{draft.songIds.splice(i,1);renderEditor();});del.ariaLabel='Quitar '+title(id);
+        row.append(playlistDragGrip(id,i),make('strong','',(i+1)+'. '+title(id)),up,down,del);order.append(row);
+      });
+      order.scrollTop=scrollBefore;
+      renderCatalog();
+    }
+    function move(i,delta){const j=i+delta;if(j<0||j>=draft.songIds.length)return;[draft.songIds[i],draft.songIds[j]]=[draft.songIds[j],draft.songIds[i]];renderEditor();}
+    function renderCatalog(){
+      if(!draft)return;
+      const query=norm(by('egpPlSearch').value), cat=by('egpPlCatalog');cat.replaceChildren();
+      const selected=new Set(draft.songIds);
+      const items=state.songs.filter(s=>!selected.has(String(s.id))&&norm((s.titulo||'')+' '+(s.artista||'')+' '+(s.numero||'')).includes(query)).sort((a,b)=>String(a.titulo).localeCompare(String(b.titulo),'es'));
+      for(const song of items){
+        const row=make('div','egp-pl-row');
+        const add=btn('+',()=>{if(draft.songIds.length>=300)return toast('Máximo 300 canciones');draft.songIds.push(String(song.id));renderEditor();});
+        add.ariaLabel='Agregar '+song.titulo;row.append(make('strong','',song.titulo+(song.artista?' · '+song.artista:'')),add);cat.append(row);
+      }
+    }
+    function save(deleted=false){
+      if(!draft)return;
+      if(!deleted&&(!draft.name.trim()||!draft.songIds.length))return toast('Escribe un nombre y agrega canciones.');
+      const prev=entries[draft.id];
+      if(prev&&prev.clock!==draft.clock&&!window.confirm('Esta playlist cambió en otro dispositivo. ¿Guardar tu versión?'))return;
+      const record={clock:Math.max(Date.now(),(prev?.clock||0)+1),writer:DEVICE_ID,deleted,name:deleted?'':draft.name.trim(),songIds:deleted?[]:draft.songIds.slice()};
+      try{persist(merge(entries,{[draft.id]:record}));}
+      catch(e){toast('No se guardó: '+e.message);return;}
+      if(deleted){draft=null;baseDraft='';by('egpPlEditor').hidden=true;}
+      else{draft.clock=record.clock;draft.name=record.name;baseDraft=draftSig();by('egpPlName').value=record.name;}
+      coreOK=false;cloudOK=false;renderLists();renderEditor();toast(deleted?'Playlist eliminada':'Playlist guardada');sync(true);
+    }
+    function openManager(fromQueue=false){
+      if(live.open)live.close();
+      if(!manager.open){draft=null;baseDraft='';by('egpPlEditor').hidden=true;manager.showModal();}
+      if(fromQueue){
+        const ids=state.queue.map(String).filter(id=>!state.played.has(id));
+        if(!ids.length)toast('La cola pendiente está vacía.');
+        else select(uuid(),'',[...new Set(ids)]);
+      }
+      renderLists();sync(true);
+    }
+    async function load(id){
+      const r=entries[id];
+      if(busy||!r||r.deleted||!compatible(r)||!showActiveConfirmed)return;
+      const ids=r.songIds.slice(), session=String(currentAppliedShowSession||'');
+      if(!session)return toast('No se confirmó la sesión del show.');
+      busy=true;renderLists();
+      const local=LOCAL_QUEUE_MODE===true;
+      const seq=++egpQueueUiMutationSeq;egpQueueUiLatestSeq=seq;
+      localQueueMutationPending++;if(!local)egpInternetQueuePendingCount++;
+      const run=async()=>{
+        if(!showActiveConfirmed||session!==String(currentAppliedShowSession||'')||!compatible(r)||LOCAL_QUEUE_MODE!==local)throw Error('Cambió la conexión o el show; vuelve a intentar.');
+        const originalQueue=[...state.queue],originalPlayed=new Set(state.played);
+        let added,skipped;
+        if(local){
+          const res=await localQueueRequest('/api/queue/playlist',{songIds:ids,session});
+          added=res.playlistAdded;skipped=res.playlistSkipped;
+          if(seq===egpQueueUiLatestSeq&&session===String(currentAppliedShowSession||'')){
+            applyLocalQueueSnapshot(res,{force:true});
+            processQueueHeadChange(originalQueue,state.queue,originalPlayed,state.played);
+          }
+          egpMirrorQueueLanToFirebase();
+        }else{
+          if(!remoteStateRef)await initRemoteSync(true);
+          if(!remoteStateRef||!remoteRunTransaction)throw Error('Sin conexión a internet');
+          const res=await remoteRunTransaction(remoteDb,async tx=>{
+            const snap=await tx.get(remoteStateRef), data=snap.data()||{};
+            if(data.show_activo!==true||egpRemoteShowSession(data)!==session||LOCAL_QUEUE_MODE)throw Error('Cambió el show o la autoridad');
+            const q=Array.isArray(data.cola)?data.cola.map(String):[],p=new Set((Array.isArray(data.tocadas)?data.tocadas:[]).map(String));
+            const existing=new Set([...q,...p]);const append=ids.filter(s=>!existing.has(s));
+            const queue=canonicalQueueOrder([...q,...append],p);
+            if(append.length){
+              const rev=Math.max(Date.now(),Number(data.show_revision||0)+1);
+              tx.update(remoteStateRef,{cola:queue,tocadas:[...p],show_revision:rev,show_writer:DEVICE_ID,updated_at:rev});
+            }
+            return {queue,played:[...p],added:append.length,skipped:ids.length-append.length};
+          });
+          added=res.added;skipped=res.skipped;
+          if(seq===egpQueueUiLatestSeq&&session===String(currentAppliedShowSession||'')){
+            state.queue=res.queue;state.played=new Set(res.played);saveStateLocalOnly();renderQueue();renderSongs();
+            processQueueHeadChange(originalQueue,state.queue,originalPlayed,state.played);
+          }
+        }
+        live.close();toast(added+' canciones añadidas'+(skipped?' · '+skipped+' ya presentes o tocadas':''));
+      };
+      const task=localQueueMutationChain.then(run,run);localQueueMutationChain=task.catch(()=>{});
+      try{await task;}catch(e){toast('No se confirmó la playlist: '+e.message);console.warn(e);}
+      finally{busy=false;localQueueMutationPending=Math.max(0,localQueueMutationPending-1);if(!local)egpInternetQueuePendingCount=Math.max(0,egpInternetQueuePendingCount-1);renderLists();setTimeout(refreshLocalQueue,0);}
+    }
+    // EGP_LIST_EXPORT_V1 — generates PDF/JPG entirely on the device.
+    const exportRows=(ids)=>{
+      const map=songs();
+      return ids.map(id=>{
+        const s=map.get(String(id));
+        return {title:s?.titulo||('Canción '+id),artist:s?.artista||''};
+      });
+    };
+    const exportName=name=>String(name||'Lista').replace(/[\\/:*?"<>|\x00-\x1F]/g,'-').trim().slice(0,96)||'Lista';
+    const exportCanvas=(w=1200,h=1697)=>{
+      const c=document.createElement('canvas');c.width=w;c.height=h;return c;
+    };
+    function exportWrap(ctx,value,width){
+      const text=String(value||'').replace(/\s+/g,' ').trim();
+      if(!text)return [''];
+      const lines=[];let line='';
+      for(const word of text.split(' ')){
+        const candidate=line?line+' '+word:word;
+        if(ctx.measureText(candidate).width<=width){line=candidate;continue;}
+        if(line){lines.push(line);line='';}
+        // Preserve every character even for unusually long titles.
+        for(const char of word){
+          if(line&&ctx.measureText(line+char).width>width){lines.push(line);line='';}
+          line+=char;
+        }
+      }
+      if(line)lines.push(line);
+      return lines.length?lines:[''];
+    }
+    const exportFont=(size,weight=400)=>weight+' '+size+'px Arial, sans-serif';
+    function exportMeasure(ctx,items,width,start=0){
+      ctx.font=exportFont(26,600);
+      return items.map((row,i)=>{
+        const lines=exportWrap(ctx,row.title+(row.artist?' — '+row.artist:''),width-75);
+        return {number:start+i+1,lines,height:Math.max(42,lines.length*33+11)};
+      });
+    }
+    function exportHeader(ctx,name,count,width,type){
+      ctx.fillStyle='#121822';ctx.font=exportFont(43,700);
+      const lines=exportWrap(ctx,name,width-124);
+      let y=65;for(const line of lines){ctx.fillText(line,62,y);y+=49;}
+      ctx.font=exportFont(24,500);ctx.fillStyle='#526070';
+      ctx.fillText(type+' · '+count+' canciones',62,y+1);
+      ctx.fillStyle='#d4a147';ctx.fillRect(62,y+20,width-124,4);
+      return y+42;
+    }
+    function exportDrawRows(ctx,rows,x,y,width){
+      for(const r of rows){
+        ctx.fillStyle='#74551e';ctx.font=exportFont(25,700);
+        ctx.fillText(String(r.number).padStart(2,' ') + '.',x,y+29);
+        ctx.font=exportFont(26,600);ctx.fillStyle='#19222d';
+        for(let j=0;j<r.lines.length;j++)ctx.fillText(r.lines[j],x+66,y+29+j*33);
+        ctx.fillStyle='#e4e7eb';ctx.fillRect(x,y+r.height-1,width,1);
+        y+=r.height;
+      }
+      return y;
+    }
+    function exportBytes(canvas){
+      const url=canvas.toDataURL('image/jpeg',.91);
+      if(!url.startsWith('data:image/jpeg;base64,'))throw Error('No se pudo generar la imagen');
+      const raw=atob(url.split(',')[1]);const result=new Uint8Array(raw.length);
+      for(let i=0;i<raw.length;i++)result[i]=raw.charCodeAt(i);
+      return result;
+    }
+    function exportJpg(name,items,type){
+      const width=1200,probe=exportCanvas(width,100),ctx=probe.getContext('2d');
+      const top=exportHeader(ctx,name,items.length,width,type);
+      const columns=items.length>42?2:1;
+      const gap=32,colWidth=(width-124-(columns-1)*gap)/columns;
+      const perColumn=Math.ceil(items.length/columns);
+      const blocks=Array.from({length:columns},(_,i)=>exportMeasure(ctx,items.slice(i*perColumn,(i+1)*perColumn),colWidth,i*perColumn));
+      const height=Math.ceil(top+Math.max(...blocks.map(b=>b.reduce((sum,r)=>sum+r.height,0)))+50);
+      // Conservative mobile canvas limits. A JPG always remains a single image.
+      const scale=Math.min(1,15000/height,Math.sqrt(11_000_000/(width*height)));
+      const canvas=exportCanvas(Math.ceil(width*scale),Math.ceil(height*scale)),out=canvas.getContext('2d');
+      out.scale(scale,scale);out.fillStyle='#ffffff';out.fillRect(0,0,width,height);
+      exportHeader(out,name,items.length,width,type);
+      blocks.forEach((block,i)=>exportDrawRows(out,block,62+i*(colWidth+gap),top,colWidth));
+      const result=new Blob([exportBytes(canvas)],{type:'image/jpeg'});
+      canvas.width=1;probe.width=1;
+      return result;
+    }
+    function exportPdfPages(name,items,type){
+      const W=1200,H=1697,canvas=exportCanvas(W,H),ctx=canvas.getContext('2d');
+      const top=exportHeader(ctx,name,items.length,W,type);
+      const rows=exportMeasure(ctx,items,W-124),groups=[];let group=[],height=top;
+      for(const row of rows){
+        if(row.height>H-top-80)throw Error('Un título es demasiado largo para exportar');
+        if(group.length&&height+row.height>H-80){groups.push(group);group=[];height=top;}
+        group.push(row);height+=row.height;
+      }
+      if(group.length)groups.push(group);
+      const pages=[];
+      for(let i=0;i<groups.length;i++){
+        ctx.fillStyle='#ffffff';ctx.fillRect(0,0,W,H);
+        exportHeader(ctx,name,items.length,W,type);
+        exportDrawRows(ctx,groups[i],62,top,W-124);
+        ctx.font=exportFont(19,400);ctx.fillStyle='#526070';
+        ctx.textAlign='right';ctx.fillText('Página '+(i+1)+' de '+groups.length,W-62,H-34);ctx.textAlign='left';
+        pages.push({width:W,height:H,bytes:exportBytes(canvas)});
+      }
+      canvas.width=1;return pages;
+    }
+    // Valid multipage PDF without fonts/CDNs. Each page embeds its own JPEG.
+    function exportPdfBlob(pages){
+      const enc=new TextEncoder(),chunks=[],offsets=[0];let length=0;
+      const write=v=>{const b=typeof v==='string'?enc.encode(v):v;chunks.push(b);length+=b.byteLength;};
+      const obj=(n,body)=>{offsets[n]=length;write(n+' 0 obj\n');write(body);write('\nendobj\n');};
+      const stream=(n,dict,bytes)=>{
+        offsets[n]=length;write(n+' 0 obj\n<< '+dict+' /Length '+bytes.length+' >>\nstream\n');
+        write(bytes);write('\nendstream\nendobj\n');
+      };
+      write('%PDF-1.4\n');write(new Uint8Array([37,226,227,207,211,10]));
+      obj(1,'<< /Type /Catalog /Pages 2 0 R >>');
+      obj(2,'<< /Type /Pages /Count '+pages.length+' /Kids ['+pages.map((_,i)=>(3+i*3)+' 0 R').join(' ')+'] >>');
+      pages.forEach((page,i)=>{
+        const n=3+i*3;
+        obj(n,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 '+(n+2)+' 0 R >> >> /Contents '+(n+1)+' 0 R >>');
+        stream(n+1,'',enc.encode('q\n595.28 0 0 841.89 0 0 cm\n/Im0 Do\nQ\n'));
+        stream(n+2,'/Type /XObject /Subtype /Image /Width '+page.width+' /Height '+page.height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode',page.bytes);
+      });
+      const xref=length,count=pages.length*3+3;
+      write('xref\n0 '+count+'\n0000000000 65535 f \n');
+      for(let n=1;n<count;n++)write(String(offsets[n]).padStart(10,'0')+' 00000 n \n');
+      write('trailer\n<< /Size '+count+' /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n');
+      return new Blob(chunks,{type:'application/pdf'});
+    }
+    function exportDownload(blob,filename){
+      const url=URL.createObjectURL(blob),a=document.createElement('a');
+      a.href=url;a.download=filename;
+      document.body.append(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+    }
+    async function exportShare(blob,filename){
+      // Prefer the native sharing/saving sheet on touch devices, fallback to download.
+      if(window.matchMedia?.('(pointer:coarse)')?.matches&&navigator.share&&typeof File==='function'){
+        const file=new File([blob],filename,{type:blob.type});
+        if(navigator.canShare?.({files:[file]})){
+          try{await navigator.share({files:[file],title:filename});return;}
+          catch(e){if(e?.name==='AbortError')return;}
+        }
+      }
+      exportDownload(blob,filename);
+    }
+    const exportDialog=make('dialog','modal');exportDialog.id='egpListExportDialog';
+    exportDialog.innerHTML=`<div class="module-card compact-card">
+      <button type="button" class="modal-x" id="egpListExportClose" aria-label="Cerrar">×</button>
+      <h3>Exportar</h3><p class="module-note" id="egpListExportCaption"></p>
+      <div class="module-actions egp-export-format"><button type="button" class="primary-btn" id="egpListExportPdf">PDF</button>
+      <button type="button" class="secondary-btn" id="egpListExportJpg">JPG</button></div></div>`;
+    document.body.append(exportDialog);
+    let exportSelection=null;
+    function openListExport(name,ids,type){
+      if(!ids.length)return toast('La lista está vacía');
+      exportSelection={name:name.trim()||type,items:exportRows(ids),type};
+      by('egpListExportCaption').textContent=exportSelection.name+' · '+ids.length+' canciones';
+      if(!exportDialog.open)exportDialog.showModal();
+    }
+    async function runListExport(format){
+      if(!exportSelection)return;
+      const {name,items,type}=exportSelection;
+      try{
+        const blob=format==='pdf'?exportPdfBlob(exportPdfPages(name,items,type)):exportJpg(name,items,type);
+        await exportShare(blob,exportName(name)+'.'+format);
+        if(exportDialog.open)exportDialog.close();
+      }catch(e){toast('No se pudo exportar: '+e.message);console.warn(e);}
+    }
+    by('egpListExportClose').onclick=()=>exportDialog.close();
+    by('egpListExportPdf').onclick=()=>runListExport('pdf');
+    by('egpListExportJpg').onclick=()=>runListExport('jpg');
+    // END EGP_LIST_EXPORT_V1
+    function playlistExportCurrent(){
+      if(!draft)return;
+      openListExport(draft.name,[...draft.songIds],'Playlist');
+    }
+    function updateFullOrderTitle(){
+      if(!draft)return;
+      by('egpPlFullTitle').textContent=draft.name.trim()||'Playlist sin nombre';
+      by('egpPlFullCount').textContent=draft.songIds.length+' canciones';
+    }
+    function setFullOrder(open){
+      if(open&&!draft)return;
+      playlistCancelDrag();
+      manager.classList.toggle('egp-pl-full-order',!!open);
+      by('egpPlFullHeader').hidden=!open;
+      if(open)updateFullOrderTitle();
+    }
+    by('egpPlEditOrder').onclick=()=>{if(draft?.songIds.length)setFullOrder(true);else toast('Agrega canciones primero');};
+    by('egpPlFullBack').onclick=()=>setFullOrder(false);
+    by('egpPlExport').onclick=playlistExportCurrent;
+    by('egpPlFullExport').onclick=playlistExportCurrent;
+    by('egpPlFullSave').onclick=()=>save();
+    manager.addEventListener('close',()=>setFullOrder(false));
+
+    // Repertoire selected songs, same alphabetical order as the existing live panel.
+    function repertoireExportSelection(){
+      const rep=allRepertoires().find(r=>r.id===activeRepertoireId);
+      if(!rep)return null;
+      const selected=repertoireDraftIds instanceof Set?repertoireDraftIds:repertoireSongIds(rep.id);
+      const ids=state.songs.filter(s=>selected.has(s.id)).sort((a,b)=>
+        String(a.titulo||'').localeCompare(String(b.titulo||''),'es',{sensitivity:'base'})||
+        String(a.artista||'').localeCompare(String(b.artista||''),'es',{sensitivity:'base'})).map(s=>String(s.id));
+      return {name:by('selectedRepertoireName')?.value?.trim()||rep.name,ids};
+    }
+    const repEditor=by('repertoireEditor');
+    if(repEditor&&!by('egpRepExportActions')){
+      const actions=make('div','egp-rep-view-actions');actions.id='egpRepExportActions';
+      actions.append(
+        btn('Exportar',()=>{const selected=repertoireExportSelection();if(selected)openListExport(selected.name,selected.ids,'Repertorio');},'primary-btn'));
+      repEditor.querySelector('.repertoire-editor-head')?.after(actions);
+    }
+    const closeManager=()=>{if(manager.classList.contains('egp-pl-full-order')){setFullOrder(false);return;}if(discard())manager.close();};
+    by('egpPlClose').onclick=closeManager;manager.addEventListener('cancel',e=>{e.preventDefault();closeManager();});
+    by('egpPlNew').onclick=()=>select(uuid(),'');
+    by('egpPlFromQueue').onclick=()=>openManager(true);
+    by('egpPlName').oninput=e=>{if(draft)draft.name=e.target.value;};
+    by('egpPlSearch').oninput=renderCatalog;
+    by('egpPlSave').onclick=()=>save();
+    by('egpPlDelete').onclick=()=>{if(window.confirm('¿Eliminar esta playlist de todos los dispositivos?'))save(true);};
+    by('egpPlDuplicate').onclick=()=>{if(draft){const copy={...draft,songIds:draft.songIds.slice()};select(uuid(),copy.name.slice(0,92)+' (copia)',copy.songIds);}};
+    by('egpPlLiveClose').onclick=()=>{if(!busy)live.close();};
+    live.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
+    by('egpPlLiveSave').onclick=()=>{if(!busy)openManager(true);};
+    by('egpPlLiveManage').onclick=()=>{if(!busy)openManager();};
+    const rep=document.querySelector('#toolsMenu [data-module="repertoires"]');
+    if(rep){const item=btn('',()=>{
+          by('toolsMenu').close();
+          by('openMenuBtn')?.setAttribute('aria-expanded','false');
+          requestAnimationFrame(()=>{
+            try{openManager();}
+            catch(e){console.error(e);toast('Playlist: '+e.message);}
+          });
+        });item.className='';item.append(make('b','','♫'),make('span','','Playlist'));rep.after(item);}
+    const pedidos=by('egpPedidosBtn');
+    if(pedidos){const group=make('div');group.id='egpPlaylistToolbarGroup';pedidos.before(group);const launch=btn('Playlist',()=>{renderLists();live.showModal();sync(true);},'toolbar-btn');launch.id='egpPlaylistBtn';group.append(launch,pedidos);}
+    window.addEventListener('online',()=>sync(true));
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync();});
+    window.addEventListener('storage',e=>{if(e.key===STORE&&e.newValue)try{accept(JSON.parse(e.newValue));}catch(_){}});
+    setTimeout(()=>sync(),1500);
+  }
+  try{egpInstallPlaylistsV1();}catch(e){console.error('EGP Playlist V1:',e);}
+  /* END EGP_PLAYLIST_V1 */
 
   // La autorización dura únicamente durante esta sesión de la app.
   // Sobrevive a recargas y al cambiar temporalmente a otra app,

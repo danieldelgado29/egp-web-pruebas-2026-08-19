@@ -1,7 +1,7 @@
 {
-  "version": "6.36.104",
-  "release_id": "EGP-SYSTEM-2026.12.25-R32-ICON-V1",
-  "release_generation": 2026090932,
+  "version": "6.36.105",
+  "release_id": "EGP-PLAYLIST-SYNC-V1-20261229",
+  "release_generation": 2026122902,
   "auto_update_contract": 1,
   "update_mode": "open_app_auto_apply"
 }

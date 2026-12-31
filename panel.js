@@ -129,6 +129,41 @@ document.documentElement.dataset.egmVersion="6.36.92";
   'use strict';
   const $ = (s, p=document) => p.querySelector(s);
   const $$ = (s, p=document) => [...p.querySelectorAll(s)];
+  /* EGP_SONG_DURATIONS_V1 — catálogo medido, por ID (segundos). Sin red. */
+  const EGP_SONG_DURATIONS_V1=Object.freeze({"c001":227.9,"c002":289.6,"c003":202.0,"c004":124.8,"c005":222.3,"c006":211.8,"c007":254.0,"custom-1796665888846":247.8,"c008":184.3,"c009":256.7,"c010":217.8,"custom-1792532971451":289.1,"c011":217.7,"c012":214.9,"c013":313.6,"c014":185.4,"custom-egpm5-c172":184.1,"c015":244.8,"c016":154.8,"c017":260.2,"c018":217.8,"c019":292.7,"c020":217.6,"custom-1793618024516":217.6,"custom-egpm5-c173":149.6,"c021":205.0,"custom-egpm5-c174":247.1,"custom-egpm5-c176":266.8,"c022":342.0,"c023":315.2,"c024":263.9,"c025":183.3,"c026":227,"c027":286.5,"c028":245.5,"c029":182.8,"c030":164.0,"c031":241.3,"c032":212.3,"custom-egpm5-c177":287.8,"custom-1796666061612":230.5,"custom-egpm5-c178":198.2,"c033":289.8,"c034":267.1,"c035":186.0,"c036":210.8,"c037":239.3,"custom-egpm5-c179":179.2,"custom-egpm5-c180":290.5,"custom-1796666136099":194.3,"c038":300.3,"custom-1793618120851":256.5,"c039":256.5,"c040":339.0,"custom-1796666202177":196.1,"c041":242.2,"custom-egpm5-c181":273.4,"custom-egpm5-c182":178.0,"c042":253.1,"c043":249.3,"c044":184.6,"c045":343.7,"c046":207.3,"c047":199.1,"c048":195.6,"custom-egpm5-c183":240.7,"c049":260.9,"c050":294.7,"custom-egpm5-c184":235.5,"custom-egpm5-c185":270.9,"c051":234.3,"c052":182.8,"c053":164.4,"c054":211.8,"c055":214.2,"c056":214.3,"c057":175.6,"c058":119.6,"c059":239.9,"c060":321.6,"c061":228.2,"c062":314.8,"c063":249.1,"custom-1793618208308":249.1,"c064":177.7,"c065":180.8,"c066":215.2,"c067":276.2,"custom-1793618249007":276.2,"custom-1788566217118":216.7,"c068":166.3,"c069":318.8,"c071":250.0,"custom-1796665559558":313.0,"custom-egpm5-c186":292.6,"c073":240.0,"c074":261.4,"c075":226.5,"c070":242.3,"c076":214.5,"c077":163.4,"c078":194.3,"c079":316.1,"custom-1796666275516":257.7,"custom-egpm5-c175":217.0,"custom-1796666391036":207.0,"custom-egpm5-c187":267.7,"custom-1796666463326":206.7,"custom-egpm5-c188":226.7,"c080":233.9,"c081":166.2,"custom-egpm5-c189":207.2,"c082":226.1,"c083":196.8,"c084":249.7,"c085":207.7,"c086":295.9,"c087":260.7,"custom-1796666546025":227.4,"c088":234.9,"c089":270.2,"c090":156.8,"custom-egpm5-c190":196.8,"c091":321.9,"custom-egpm5-c191":252.8,"c092":219.0,"custom-1793616750069":237.4,"c093":237.4,"c094":267.5,"c095":155.8,"custom-egpm5-c192":292.0,"custom-1793616794559":217.8,"c096":198.7,"c097":225.9,"custom-egpm5-c193":270.5,"c098":169.5,"c099":231.1,"c101":298.1,"c100":214.1,"c102":214.4,"custom-egpm5-c194":475.4,"custom-egpm5-c195":285.9,"custom-egpm5-c196":269.9,"c103":429.3,"c104":363.4,"c105":268.8,"c106":218.8,"custom-egpm5-c197":283.9,"c107":171.6,"c108":274.2,"custom-1796666662667":188.3,"c109":193.7,"c110":303.4,"c111":223.7,"custom-egpm5-c198":270.9,"c112":264.1,"c113":129.4,"c114":257.9,"custom-egpm5-c199":253.8,"c115":300.5,"c116":193.7,"c117":215.2,"c118":246.2,"c119":231.1,"c120":201.6,"c121":233.5,"custom-egpm5-c200":221.2,"c122":294.4,"c123":234.2,"c124":207.5,"c125":210.2,"c126":168.8,"c127":287.4,"c128":268.9,"c129":303.4,"c130":145.0,"c131":305.4,"c132":187.5,"c133":243.2,"c134":373.3,"c135":214.5,"c136":167.1,"c137":361.6,"custom-1793616826543":303.2,"c138":303.2,"c139":232.1,"c140":201.2,"custom-egpm5-c203":229.5,"custom-egpm5-c202":205.0,"c141":231.1,"c142":194.6,"c143":313.9,"c144":309.8,"c145":169.5,"c146":356.5,"c147":257.0,"c148":290.4,"custom-egpm5-c204":336.1,"c149":221.0,"c150":248.8,"custom-1796666731543":209.9,"c151":221.7,"c152":295.7,"custom-egpm5-c205":281.8,"c153":224.3,"c154":185.5,"c155":124.8,"c156":299.0,"custom-egpm5-c206":270.0,"custom-1793618372016":270.0,"c157":349.6,"c158":196.0,"c159":290.7,"c160":223.3,"c161":254.7,"c162":189.5,"c163":125.6,"c164":204.7,"c165":247.1,"c166":250.0,"c167":335.6,"c168":216.2,"c169":224.1,"c170":309.5});
+  function egpSongDurationSecondsV1(id){
+    const value=EGP_SONG_DURATIONS_V1[String(id)];
+    return typeof value==='number'&&Number.isFinite(value)&&value>0?value:null;
+  }
+  function egpFormatDurationV1(seconds){
+    const n=Math.max(0,Math.round(seconds));
+    const h=Math.floor(n/3600),m=Math.floor(n/60)%60,ss=String(n%60).padStart(2,'0');
+    return h?h+':'+String(m).padStart(2,'0')+':'+ss:Math.floor(n/60)+':'+ss;
+  }
+  function egpSongDurationTextV1(id){
+    const sec=egpSongDurationSecondsV1(id);
+    return sec===null?'—':egpFormatDurationV1(sec);
+  }
+  function egpDurationSummaryV1(ids){
+    let seconds=0,missing=0;
+    for(const id of ids){
+      const sec=egpSongDurationSecondsV1(id);
+      if(sec===null)missing++;else seconds+=sec;
+    }
+    const text=missing?(seconds>0?egpFormatDurationV1(seconds)+' +':'—'):egpFormatDurationV1(seconds);
+    return {seconds,missing,text};
+  }
+  function egpUpdateQueueDurationV1(ids){
+    const el=document.getElementById('egpQueueDurationTotal');
+    if(!el)return;
+    const total=egpDurationSummaryV1(ids);
+    el.textContent=total.text;
+    const description='Duración total de las canciones pendientes'+(total.missing?' ('+total.missing+' sin duración)':'');
+    el.title=description;
+    el.setAttribute('aria-label',description+': '+total.text);
+  }
+  /* END EGP_SONG_DURATIONS_V1 */
+
   const state = {
     songs: [], filtered: [], queue: [], played: new Set(), notes: {}, lyrics: {},
     config: null, pendingConfirm: null, customSongs: [], customRepertoires: [], newSongElenaNotes: null, newSongDanielNotes: null, songEdits: {}, editSongElenaNotes: null, editSongDanielNotes: null
@@ -5202,7 +5237,7 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
       const profileActions=panelDevicePrefs.profile==='daniel'
         ? `<button class="song-action notes ${hasDanielImage?'has-content':''}" data-act="daniel-image" data-visual-owner="daniel" data-visual-mode="image" title="${hasDanielImage?'Imagen de Daniel con contenido':'Imagen de Daniel sin contenido'}">Imagen</button><button class="song-action daniel ${hasDanielSongbook?'has-content':''}" data-act="daniel" data-visual-owner="daniel" data-visual-mode="songbook" title="${hasDanielSongbook?'Cancionero Daniel con contenido':'Cancionero Daniel sin contenido'}">Cancionero</button>`
         : `<button class="song-action lyrics ${hasElenaSongbook?'has-content':''}" data-act="lyrics" data-visual-owner="elena" data-visual-mode="songbook" title="${hasElenaSongbook?'Letra con contenido':'Letra sin contenido'}">Letra</button><button class="song-action notes ${hasElenaImage?'has-content':''}" data-act="notes" data-visual-owner="elena" data-visual-mode="image" title="${hasElenaImage?'Imagen con contenido':'Imagen sin contenido'}">Imagen</button>`;
-      card.innerHTML=`<div class="song-info"><div class="song-title-row"><span class="song-number">${String(activeRepertoireNumber(song.id)||index+1).padStart(2,'0')}</span><span class="song-title">${esc(song.titulo)}</span><span class="song-artist">${esc(song.artista||'Artista no indicado')}</span></div></div><div class="song-actions"><button class="song-action queue ${queued?'is-on':''}" data-act="queue">${queued?'En cola':'A la cola'}</button><button class="song-action played ${played?'is-on':''}" data-act="played">Tocada</button>${profileActions}</div>`;
+      card.innerHTML=`<div class="song-info"><div class="song-title-row"><span class="song-number">${String(activeRepertoireNumber(song.id)||index+1).padStart(2,'0')}</span><span class="song-title">${esc(song.titulo)}</span><span class="egp-song-meta"><span class="song-artist">${esc(song.artista||'Artista no indicado')}</span><span class="egp-song-duration" title="Duración">${egpSongDurationTextV1(song.id)}</span></span></div></div><div class="song-actions"><button class="song-action queue ${queued?'is-on':''}" data-act="queue">${queued?'En cola':'A la cola'}</button><button class="song-action played ${played?'is-on':''}" data-act="played">Tocada</button>${profileActions}</div>`;
       card.querySelectorAll('[data-visual-owner][data-visual-mode]').forEach(button=>hydrateVisualContentButton(song,button.dataset.visualOwner,button.dataset.visualMode,button));
       const handleCardControl=e=>{
         const button=e.target.closest('[data-act]');
@@ -5825,6 +5860,7 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
     // Cola activa del Panel = pendientes solamente.
     // Las Tocadas permanecen en state.queue/Firebase, pero desaparecen de esta lista.
     const visibleQueue=state.queue.map(String).filter(id=>!state.played.has(id));
+    egpUpdateQueueDurationV1(visibleQueue);
     const currentProtectedId=protectedQueueId();
     const panel=$('#queuePanel'),list=$('#queueList');
     panel.hidden=false;list.innerHTML='';
@@ -5839,7 +5875,7 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
       const isPlayed=state.played.has(song.id),isProtected=String(song.id)===currentProtectedId;
       item.className=`queue-item${isPlayed?' played':''}${isProtected?' protected-current':''}`;
       item.dataset.songId=song.id;
-      item.innerHTML=`<span class="queue-name"><b>${esc(song.titulo)}${isProtected?'<em class="queue-current-label">Actual</em>':''}</b><small>${esc(song.artista||'')}</small></span><button class="mini-btn played-toggle ${isPlayed?'is-on':''}" data-q="played">${isPlayed?'Tocada':'Tocada'}</button><button class="mini-btn remove" data-q="remove" aria-label="Quitar de la cola">×</button>`;
+      item.innerHTML=`<span class="queue-name"><b>${esc(song.titulo)}${isProtected?'<em class="queue-current-label">Actual</em>':''}</b><small class="egp-queue-meta"><span class="egp-queue-artist">${esc(song.artista||'')}</span><span class="egp-queue-duration" title="Duración">${egpSongDurationTextV1(song.id)}</span></small></span><button class="mini-btn played-toggle ${isPlayed?'is-on':''}" data-q="played">${isPlayed?'Tocada':'Tocada'}</button><button class="mini-btn remove" data-q="remove" aria-label="Quitar de la cola">×</button>`;
       const handleQueueControl=e=>{
         const button=e.target.closest('[data-q]');
         if(!button)return;
@@ -11351,7 +11387,7 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
       side.replaceChildren();target.replaceChildren();by('egpPlCount').textContent=all.length;for(const id of ['egpPlLiveClose','egpPlLiveSave','egpPlLiveManage'])by(id).disabled=busy;
       const card=(id,r,fn)=>{
         const b=btn('',fn,'repertoire-select');
-        const span=make('span');span.append(make('strong','',r.name),make('small','',r.songIds.length+' canciones'));b.append(span,make('b','','›'));return b;
+        const span=make('span');span.append(make('strong','',r.name),make('small','',r.songIds.length+' canciones · '+egpDurationSummaryV1(r.songIds).text));b.append(span,make('b','','›'));return b;
       };
       for(const [id,r] of all){
         const b=card(id,r,()=>select(id));if(draft?.id===id)b.classList.add('is-active');side.append(b);
@@ -11495,7 +11531,7 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
         up.disabled=i===0;down.disabled=i===draft.songIds.length-1;
         up.ariaLabel='Subir '+title(id);down.ariaLabel='Bajar '+title(id);
         const del=btn('×',()=>{draft.songIds.splice(i,1);renderEditor();});del.ariaLabel='Quitar '+title(id);
-        row.append(playlistDragGrip(id,i),make('strong','',(i+1)+'. '+title(id)),up,down,del);order.append(row);
+        row.append(playlistDragGrip(id,i),make('strong','',(i+1)+'. '+title(id)),make('span','egp-pl-duration',egpSongDurationTextV1(id)),up,down,del);order.append(row);
       });
       order.scrollTop=scrollBefore;
       renderCatalog();
@@ -11509,7 +11545,7 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
       for(const song of items){
         const row=make('div','egp-pl-row');
         const add=btn('+',()=>{if(draft.songIds.length>=300)return toast('Máximo 300 canciones');draft.songIds.push(String(song.id));renderEditor();});
-        add.ariaLabel='Agregar '+song.titulo;row.append(make('strong','',song.titulo+(song.artista?' · '+song.artista:'')),add);cat.append(row);
+        add.ariaLabel='Agregar '+song.titulo;row.append(make('strong','',song.titulo+(song.artista?' · '+song.artista:'')),make('span','egp-pl-duration',egpSongDurationTextV1(song.id)),add);cat.append(row);
       }
     }
     function save(deleted=false){
@@ -11760,7 +11796,7 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
     function updateFullOrderTitle(){
       if(!draft)return;
       by('egpPlFullTitle').textContent=draft.name.trim()||'Playlist sin nombre';
-      by('egpPlFullCount').textContent=draft.songIds.length+' canciones';
+      by('egpPlFullCount').textContent=draft.songIds.length+' canciones · '+egpDurationSummaryV1(draft.songIds).text;
     }
     function setFullOrder(open){
       if(open&&!draft)return;

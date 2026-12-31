@@ -32,7 +32,7 @@
     return;
   }
 
-  const APP_VERSION = "6.36.106";
+  const APP_VERSION = "6.36.107";
 
   /* EGP REPO PRUEBAS SIN SERVICE WORKER */
   const EGP_TEST_REPO =
@@ -118,7 +118,7 @@
 
             const isOurRootRegistration=
               reg.scope===new URL("./",location.origin+"/").href &&
-              /\/service-worker-6\.36\.(?:103|104|105|106)\.js$/.test(script);
+              /\/service-worker-6\.36\.(?:103|104|105|106|107)\.js$/.test(script);
 
             if(isOurRootRegistration){
               await reg.unregister();
@@ -128,7 +128,7 @@
       );
 
       const registration=await navigator.serviceWorker.register(
-        "./service-worker-6.36.106.js",
+        "./service-worker-6.36.107.js",
         {
           scope:"./panel.html",
           updateViaCache:"none"

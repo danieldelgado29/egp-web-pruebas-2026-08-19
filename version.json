@@ -1,7 +1,7 @@
 {
-  "version": "6.36.106",
-  "release_id": "EGP-MOBILE-REPAIR-V1-20261230",
-  "release_generation": 2026123001,
+  "version": "6.36.107",
+  "release_id": "EGP-SONG-DURATIONS-V1-20261231",
+  "release_generation": 2026123101,
   "auto_update_contract": 1,
   "update_mode": "open_app_auto_apply"
 }

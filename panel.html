@@ -1924,6 +1924,52 @@ html.egp-android-panel body:not(.live-mode)
   html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active #backConfigBtn{font-size:19px!important}
 }
 </style>
+
+<style id="EGP_SONG_DURATIONS_V1_STYLE">
+body.live-mode #liveView .egp-song-meta{
+  display:flex!important;align-items:baseline;gap:5px;
+  min-width:0;flex:1 1 auto;overflow:hidden;
+}
+body.live-mode #liveView .egp-song-meta .song-artist{
+  display:block!important;flex:1 1 auto;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+body.live-mode #liveView .egp-song-duration,
+body.live-mode #liveView .egp-queue-duration{
+  flex:0 0 auto;white-space:nowrap;display:inline-block;
+  color:#e8ca84;font-size:clamp(10px,.8rem,14px);font-weight:700;
+  font-variant-numeric:tabular-nums;
+}
+body.live-mode #liveView .egp-queue-meta{
+  display:flex;align-items:baseline;gap:6px;min-width:0;
+}
+body.live-mode #liveView .egp-queue-artist{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.live-mode #liveView .egp-profile-duration{
+  display:flex;align-items:baseline;justify-content:center;gap:5px;
+  flex-wrap:wrap;min-width:0;line-height:1.1;
+  justify-self:center;text-align:center;
+}
+body.live-mode #liveView .egp-profile-duration #panelProfileLabel{
+  flex:0 0 auto;white-space:nowrap;
+}
+body.live-mode #liveView #egpQueueDurationTotal{
+  color:#e8ca84;white-space:nowrap;font-weight:750;
+  font-size:clamp(10px,.82rem,14px);font-variant-numeric:tabular-nums;
+}
+@media (orientation:landscape) and (hover:none) and (pointer:coarse){
+  body.egp-two-column.live-mode #liveView .song-title-row{
+    grid-template-rows:auto auto auto!important;
+  }
+  body.egp-two-column.live-mode #liveView .egp-song-meta{grid-column:1;grid-row:3;gap:3px}
+  body.egp-two-column.live-mode #liveView .egp-song-meta .song-artist{font-size:10px!important}
+  body.egp-two-column.live-mode #liveView .egp-song-meta .song-artist::before{content:none}
+}
+html.egp-desktop-computer body.egp-two-column.live-mode #liveView.view.is-active .egp-song-meta .song-artist{
+  display:block!important;
+}
+body.live-mode #liveView .egp-song-meta .song-artist::before{white-space:nowrap}
+#egpPlaylistManager .egp-pl-row .egp-pl-duration{white-space:nowrap;flex:0 0 auto;color:#e8ca84;font:700 .78rem/1.1 system-ui;font-variant-numeric:tabular-nums}
+</style>
 </head>
 <body data-build="6.36.100">
   <!-- EGP_BOOT_LOADER_FIRST_PIXEL_V3 -->
@@ -2136,7 +2182,7 @@ html.egp-android-panel body:not(.live-mode)
                 <strong id="queueRepertoireName" class="queue-repertoire-name"></strong>
                 <small id="queueCount">0 canciones</small>
               </div>
-              <strong id="panelProfileLabel" class="panel-profile-label">Elena</strong>
+              <span class="egp-profile-duration"><strong id="panelProfileLabel" class="panel-profile-label">Elena</strong><span id="egpQueueDurationTotal" title="Duración total de la cola">0:00</span></span>
               <div class="show-timer" aria-label="Cronómetro del show">
                 <span id="showTimerDisplay" class="show-timer-display" aria-live="off">00:00:00</span>
                 <button id="showTimerToggle" class="show-timer-toggle" type="button" aria-label="Iniciar cronómetro" title="Doble clic o doble toque para iniciar">▶</button>
@@ -2887,7 +2933,7 @@ html.egp-android-panel body:not(.live-mode)
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="panel.js?v=panel-mobile-stable-20260916-r2-online8-mobile9"></script>
+  <script type="module" src="panel.js?v=panel-mobile-stable-20260916-r2-online8-mobile9-duration10"></script>
   <script type="module" src="./panel-profile-switch-20260901.js?v=blanco-v2-20260901"></script>
 <script id="EGP_MAC_SWITCH_POSITION_V1">
 (function(){
@@ -3898,7 +3944,7 @@ html.egp-android-panel body:not(.live-mode)
 
 
 
-  <script src="./pwa.js?v=6.36.106-mobile-repair"></script>
+  <script src="./pwa.js?v=6.36.107-song-durations"></script>
 
 <script>
 (function(){

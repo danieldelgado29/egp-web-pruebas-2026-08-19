@@ -1,7 +1,7 @@
 {
-  "version": "6.36.105",
-  "release_id": "EGP-PLAYLIST-SYNC-V1-20261229",
-  "release_generation": 2026122902,
+  "version": "6.36.106",
+  "release_id": "EGP-MOBILE-REPAIR-V1-20261230",
+  "release_generation": 2026123001,
   "auto_update_contract": 1,
   "update_mode": "open_app_auto_apply"
 }

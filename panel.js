@@ -4169,6 +4169,39 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
     return true;
   }
 
+  /* EGP_INTERNET_SHOW_FALLBACK_V1
+   * An expired heartbeat is uncertainty, not proof that Core is off.
+   * A stale heartbeat is only bypassed with explicit operator consent.
+   * The Firebase reservation always checks the live document transactionally.
+   */
+  async function egpClaimInternetOnlyShowV1(payload){
+    try{
+      await egpClaimFirebaseShowV2(payload,{requireFreshHeartbeat:true});
+      return true;
+    }catch(error){
+      if(error?.code!=='CORE_SYNC_STALE')throw error;
+    }
+
+    const accepted=window.confirm(
+      'La Mac/Core no ha confirmado su estado reciente. '+
+      'Continúa solo si la Mac está apagada o no hay otro show activo en el Core. '+
+      '¿Iniciar el show por Internet?'
+    );
+    if(!accepted)return false;
+
+    // Do not bypass Core if it became reachable while the operator decided.
+    const core=await egpReadCoreAuthorityV2();
+    if(core.reachable){
+      await egpResolvePanelAuthorityV2({showConfigWhenInactive:true});
+      toast('El Core volvió a estar disponible. Usa el show local o inicia de nuevo.');
+      return false;
+    }
+
+    // The transaction still rejects EVERY existing active Firebase session.
+    await egpClaimFirebaseShowV2(payload);
+    return true;
+  }
+
   /* EGP_SHOW_START_VISUAL_IMMEDIATE_V1
    * Tras confirmar Comenzar, entrar visualmente al Control en vivo
    * de inmediato. La autoridad sigue verificándose antes de desbloquear.
@@ -4260,11 +4293,10 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
       live.style.pointerEvents='';
     }
 
-    if(
-      state.config===preview &&
-      showActiveConfirmed!==true
-    ){
-      state.config=previousConfig||null;
+    // Authority resolution can clear the preview config before a failed claim.
+    // Never leave a phantom live view after cancellation or failed reservation.
+    if(showActiveConfirmed!==true){
+      if(state.config===preview)state.config=null;
       showConfig(false);
     }
   }
@@ -4431,8 +4463,8 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
           }else if(finalCheck.coreReachable){
             /*
              * Sin Internet pero dentro de EGP: Core puede iniciar.
-             * Los Panels externos verán heartbeat vencido y NO podrán
-             * crear otra sesión hasta que la Mac vuelva a sincronizar.
+             * Un Panel externo requiere confirmación explícita si no
+             * recibe un heartbeat reciente; Core conserva prioridad.
              */
             await egpClaimCoreShowV2(payload);
             claimed='core-offline';
@@ -4445,14 +4477,8 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
             });
 
           }else if(finalCheck.firebaseReachable){
-            /*
-             * Panel solo por Internet: solo puede crear show si Firebase
-             * acaba de ser confirmado por la Mac/Core mediante heartbeat.
-             */
-            await egpClaimFirebaseShowV2(
-              payload,
-              {requireFreshHeartbeat:true}
-            );
+            // Internet-only: fresh heartbeat or explicit operator fallback.
+            if(!await egpClaimInternetOnlyShowV1(payload))return;
             claimed='firebase';
 
           }else{
@@ -4514,7 +4540,7 @@ function panelAuthValid(){return egpInstalledPwaContextV1() || $('#panelLogin')?
             String(error?.message||'').includes('CORE_SYNC_STALE')
           ){
             toast(
-              'No se puede iniciar otro show: la Mac/Core no ha confirmado estado reciente.'
+              'La Mac/Core no ha confirmado estado reciente. Intenta iniciar nuevamente por Internet.'
             );
           }else{
             toast(

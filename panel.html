@@ -1881,6 +1881,49 @@ html.egp-android-panel body:not(.live-mode)
       color:var(--muted,#949aa7)!important;
     }
   </style>
+<style id="EGP_PLAYLIST_MOBILE_TOOLBAR_V1">
+/* Only the live toolbar on touch/mobile layouts. No changes to song controls. */
+@media (orientation:portrait) and (max-width:820px){
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active .live-toolbar{
+    display:grid!important;
+    grid-template-columns:40px minmax(0,1fr) minmax(0,1.08fr) minmax(0,.83fr) minmax(0,1.43fr)!important;
+    gap:4px!important; width:100%!important; min-width:0!important; max-width:100%!important;
+    align-items:center!important; justify-content:stretch!important;
+    padding-inline:4px!important; box-sizing:border-box!important;
+  }
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active .live-toolbar-right,
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active #egpPlaylistToolbarGroup{display:contents!important}
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active #liveRepertoireName,
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active #closePanelBtn{display:none!important}
+}
+@media (orientation:landscape) and (hover:none) and (pointer:coarse) and (max-width:1400px){
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active .live-toolbar{
+    display:grid!important;grid-template-columns:40px minmax(0,1fr) minmax(230px,auto)!important;
+    gap:4px!important; width:100%!important;min-width:0!important;max-width:100%!important;
+    box-sizing:border-box!important;
+  }
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active .live-toolbar-right{
+    display:grid!important;grid-template-columns:minmax(55px,1fr) minmax(66px,1.08fr) minmax(49px,.83fr) minmax(92px,1.43fr)!important;
+    gap:4px!important; width:auto!important;max-width:100%!important;min-width:0!important;
+    justify-self:end!important;margin:0!important;
+  }
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active #egpPlaylistToolbarGroup{display:contents!important}
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active #closePanelBtn{display:none!important}
+}
+@media (orientation:portrait) and (max-width:820px), (orientation:landscape) and (hover:none) and (pointer:coarse) and (max-width:1400px){
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active .live-toolbar :is(#backConfigBtn,#egpPlaylistBtn,#egpPedidosBtn,#ui24rBtn,#finishShowBtn){
+    display:flex!important;align-items:center!important;justify-content:center!important;
+    width:100%!important;min-width:0!important;max-width:100%!important;
+    height:44px!important;min-height:44px!important;
+    padding:2px 2px!important;margin:0!important;box-sizing:border-box!important;
+    font-size:clamp(10px,3vw,13px)!important;line-height:1.1!important;
+    text-align:center!important;white-space:normal!important;overflow-wrap:normal!important;
+    justify-self:stretch!important;flex:initial!important;
+  }
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active #backConfigBtn span{display:none!important}
+  html:not(.egp-desktop-computer):not(.egp-mac-desktop) body.live-mode #liveView.view.is-active #backConfigBtn{font-size:19px!important}
+}
+</style>
 </head>
 <body data-build="6.36.100">
   <!-- EGP_BOOT_LOADER_FIRST_PIXEL_V3 -->
@@ -2844,7 +2887,7 @@ html.egp-android-panel body:not(.live-mode)
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="panel.js?v=panel-mobile-stable-20260916-r2-online8"></script>
+  <script type="module" src="panel.js?v=panel-mobile-stable-20260916-r2-online8-mobile9"></script>
   <script type="module" src="./panel-profile-switch-20260901.js?v=blanco-v2-20260901"></script>
 <script id="EGP_MAC_SWITCH_POSITION_V1">
 (function(){
@@ -3855,7 +3898,7 @@ html.egp-android-panel body:not(.live-mode)
 
 
 
-  <script src="./pwa.js?v=6.36.105-playlist-sync"></script>
+  <script src="./pwa.js?v=6.36.106-mobile-repair"></script>
 
 <script>
 (function(){
